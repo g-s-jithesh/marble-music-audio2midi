@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "marble-music-audio2midi"
+version = "1.0.0"
+description = "Turn a recording of one instrument (piano first) into MIDI, for the Marble Music Blender add-on"
+readme = "README.md"
+license = {text = "GPL-3.0-or-later"}
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.22", "scipy>=1.8"]
+
+[project.optional-dependencies]
+neural = ["basic-pitch"]
+test = ["pytest"]
+
+[project.scripts]
+audio2midi = "audio2midi.cli:main"
+
+[tool.setuptools]
+packages = ["audio2midi"]
