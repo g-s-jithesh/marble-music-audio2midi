@@ -109,19 +109,27 @@ def _crepe(x, rate, fmin, fmax, hop):
     step = int(round(16000 * hop / rate))
     pitch, periodicity = torchcrepe.predict(audio, 16000, step, fmin, fmax, "full", batch_size=1024,
                                             device=device, return_periodicity=True)
-    f0 = pitch[0].cpu().numpy()
-    conf = periodicity[0].cpu().numpy()
+    f0 = pitch[0].cpu().numpy().astype(np.float64)
+    conf = periodicity[0].cpu().numpy().astype(np.float64)
+    # CREPE's frames are step / 16000 s apart, which is not exactly hop / rate: resample its
+    # curves onto our frame times (else strikes drift by ~0.1 % of the song), unvoiced past its end.
     n = len(_frames(x, 2, hop))
-    f0, conf = np.resize(f0, n), np.resize(conf, n)
-    return np.where(conf > 0.5, f0, 0.0), 1.0 - conf
+    theirs = np.arange(len(f0)) * step / 16000.0
+    ours = np.arange(n) * hop / rate
+    conf = np.interp(ours, theirs, conf, right=0.0)
+    f0 = np.interp(ours, theirs, f0, right=0.0)
+    voiced = (conf > 0.5) & (f0 > 0)
+    return np.where(voiced, f0, 0.0), 1.0 - conf
 
 
 def _crepe_available():
+    """torchcrepe and a GPU (on a CPU its full model is far slower than YIN for little gain)."""
     try:
+        import torch
         import torchcrepe
     except Exception:
         return False
-    return torchcrepe is not None
+    return torchcrepe is not None and bool(torch.cuda.is_available())
 
 
 def track(x, rate=RATE, settings: MelodySettings = None):
@@ -249,6 +257,15 @@ def transcribe(samples, rate: int = RATE, settings: MelodySettings = None) -> li
     """Notes of the single melody in mono *samples*."""
     s = settings or MelodySettings()
     x = np.nan_to_num(np.asarray(samples, np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    if x.ndim == 2:  # stereo: (n, channels) or (channels, n)
+        x = x.mean(axis=1 if x.shape[0] > x.shape[1] else 0)
+    if x.ndim != 1:
+        raise ValueError("samples must be mono (1-D) or stereo (2-D)")
+    if x.size:
+        peak = float(np.max(np.abs(x)))
+        x = x - float(np.mean(x))  # a DC offset is not a note
+        if float(np.max(np.abs(x))) <= 1e-4 * max(peak, 1e-12):
+            return []
     if rate != RATE:
         from .audio import resample
 

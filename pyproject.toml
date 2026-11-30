@@ -13,7 +13,8 @@ dependencies = ["numpy>=1.22", "scipy>=1.8"]
 
 [project.optional-dependencies]
 neural = ["basic-pitch"]
-full = ["audio-separator[gpu]", "torchcrepe"]
+full = ["audio-separator[cpu]"]
+full-gpu = ["audio-separator[gpu]", "torchcrepe"]
 test = ["pytest"]
 
 [project.scripts]

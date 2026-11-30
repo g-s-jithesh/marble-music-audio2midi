@@ -54,7 +54,7 @@ separator (a Band-Split RoFormer model, among the best open ones), then writes
 the **sung melody**, one note at a time, which suits The Ladder perfectly.
 
 ```bash
-pip install "audio-separator[gpu]" torchcrepe       # or "[cpu]"; or: pip install ".[full]"
+pip install ".[full]"                               # CPU; on an NVIDIA GPU: ".[full-gpu]"
 audio2midi song.mp3 --full-song                     # melody track
 audio2midi song.mp3 --full-song --accompaniment     # + a rough "Accompaniment" track from the band
 audio2midi song.mp3 --full-song --keep-stems stems/ # also keep the vocal / instrumental WAVs

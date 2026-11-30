@@ -13,8 +13,10 @@ it goes on its own MIDI track that the Marble Music add-on can switch off.
 
 from __future__ import annotations
 
-import glob
+import logging
+from dataclasses import replace
 import os
+import shutil
 import tempfile
 from typing import Optional
 
@@ -44,11 +46,12 @@ def separate(path: str, out_dir: str, model: str = DEFAULT_MODEL, model_dir: Opt
     if not os.path.isfile(path):
         raise audio.AudioError(f"no such file: {path}")
     os.makedirs(out_dir, exist_ok=True)
-    separator = Separator(output_dir=out_dir, model_file_dir=model_dir or MODEL_DIR, output_format="WAV")
+    separator = Separator(output_dir=out_dir, model_file_dir=model_dir or MODEL_DIR, output_format="WAV",
+                          log_level=logging.WARNING)
     separator.load_model(model_filename=model)
     outputs = [os.path.join(out_dir, os.path.basename(p)) for p in separator.separate(path)]
     stems = {}
-    for p in outputs + glob.glob(os.path.join(out_dir, "*.wav")):
+    for p in outputs:  # only this song's files, even in a folder shared with other songs
         low = os.path.basename(p).lower()
         if "(vocals)" in low and "vocals" not in stems:
             stems["vocals"] = p
@@ -62,15 +65,19 @@ def separate(path: str, out_dir: str, model: str = DEFAULT_MODEL, model_dir: Opt
 def convert_song(path: str, out: Optional[str] = None, *, accompaniment: bool = False, max_notes: int = 3,
                  keep_stems: Optional[str] = None, model: str = DEFAULT_MODEL, tracker: str = "auto",
                  transpose: int = 0, fold: Optional[tuple] = None, bpm: Optional[float] = None,
+                 quantize: int = 0, trim: bool = False, low: int = 0, high: int = 127,
                  stems: Optional[dict] = None, progress=None) -> dict:
     """Melody (and optionally a rough accompaniment) of a full song.
 
     Returns {"melody": notes, "accompaniment": notes}. With *out*, writes a MIDI file with a
     "Melody" track and, if asked, an "Accompaniment" track. *stems* skips separation (for files
-    already split). *keep_stems* keeps the separated WAVs in that folder.
+    already split). *keep_stems* keeps the separated WAVs in that folder. *quantize* (steps per
+    beat), *trim* and the *low*-*high* pitch range work as in :func:`audio2midi.convert`, on both tracks.
     """
+    if max_notes < 0 or quantize < 0:
+        raise ValueError("max_notes and quantize must not be negative")
     step = progress or (lambda f: None)
-    work = keep_stems or tempfile.mkdtemp(prefix="audio2midi-stems-")
+    work = keep_stems if keep_stems else tempfile.mkdtemp(prefix="audio2midi-stems-")
     try:
         if stems is None:
             step(0.05)
@@ -86,22 +93,23 @@ def convert_song(path: str, out: Optional[str] = None, *, accompaniment: bool = 
             backing = cleanup.max_polyphony(backing, max_notes) if max_notes else backing
         step(0.95)
     finally:
-        if keep_stems is None:
-            for f in glob.glob(os.path.join(work, "*")):
-                try:
-                    os.remove(f)
-                except OSError:
-                    pass
-            try:
-                os.rmdir(work)
-            except OSError:
-                pass
+        if not keep_stems:
+            shutil.rmtree(work, ignore_errors=True)
     if transpose:
         tune, backing = cleanup.transpose(tune, transpose), cleanup.transpose(backing, transpose)
     if fold:
         tune, backing = cleanup.fold_into_range(tune, *fold), cleanup.fold_into_range(backing, *fold)
+    if low > 0 or high < 127:
+        tune = cleanup.filter_notes(tune, low=low, high=high)
+        backing = cleanup.filter_notes(backing, low=low, high=high)
+    tempo = bpm or cleanup.estimate_bpm(tune + backing) or 120.0
+    if quantize:
+        tune, backing = cleanup.quantize(tune, tempo, quantize), cleanup.quantize(backing, tempo, quantize)
+    if trim and (tune or backing):
+        first = min(n.start for n in tune + backing)  # one shift for both tracks keeps them in sync
+        tune = [replace(n, start=n.start - first, end=n.end - first) for n in tune]
+        backing = [replace(n, start=n.start - first, end=n.end - first) for n in backing]
     if out:
-        tempo = bpm or cleanup.estimate_bpm(tune + backing) or 120.0
         tracks = [("Melody", tune, 0)]
         if accompaniment:
             tracks.append(("Accompaniment (rough)", backing, 0))

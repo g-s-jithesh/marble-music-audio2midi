@@ -87,3 +87,55 @@ def test_full_song_cleans_up_and_explains_missing_separator(tmp_path, monkeypatc
     write_wav(str(song), np.zeros(melody.RATE), melody.RATE)
     with pytest.raises(RuntimeError, match="audio-separator"):
         fullsong.convert_song(str(song))
+
+
+def test_melody_handles_stereo_and_dc():
+    notes = synth.demo_melody()[:6]
+    voice = synth.render_voice(notes, melody.RATE, seed=3)
+    stereo = np.stack([voice, voice], axis=1)
+    assert score(melody.transcribe(stereo, melody.RATE, melody.MelodySettings(tracker="yin")), notes).f1 >= 0.8
+    assert melody.transcribe(np.full(melody.RATE, 0.3), melody.RATE) == []
+
+
+def test_crepe_frames_are_put_on_our_time_grid(monkeypatch):
+    # A fake CREPE reporting 440 Hz for the first second at its own 186-sample step.
+    torch = pytest.importorskip("torch")
+    step = int(round(16000 * melody.HOP / melody.RATE))
+    fake = types.ModuleType("torchcrepe")
+
+    def predict(audio, rate, hop, fmin, fmax, model, batch_size, device, return_periodicity):
+        n = audio.shape[-1] // hop + 1
+        t = np.arange(n) * hop / 16000
+        return (torch.tensor(np.where(t < 1.0, 440.0, 0.0))[None],
+                torch.tensor(np.where(t < 1.0, 0.9, 0.0))[None])
+
+    fake.predict = predict
+    monkeypatch.setitem(sys.modules, "torchcrepe", fake)
+    x = np.zeros(melody.RATE * 180, np.float32)
+    f0, _ = melody._crepe(x, melody.RATE, 65, 1400, melody.HOP)
+    voiced = np.nonzero(f0)[0]
+    assert abs((voiced[-1] + 1) * melody.HOP / melody.RATE - 1.0) < 0.02  # ends at 1 s, not drifted
+    assert not np.any(f0[-1000:])  # no wrap-around of the opening pitches at the end
+    assert step == 186
+
+
+def test_full_song_options_and_conflicts(tmp_path, monkeypatch, capsys):
+    tune = synth.demo_melody()
+    voice = np.concatenate([np.zeros(melody.RATE), synth.render_voice(tune, melody.RATE, seed=4)])
+    _fake_separator(monkeypatch, voice, np.zeros_like(voice))
+    song = tmp_path / "song.wav"
+    write_wav(str(song), voice, melody.RATE)
+    parts = fullsong.convert_song(str(song), tracker="yin", trim=True, low=60, high=70)
+    assert parts["melody"][0].start == 0.0 and all(60 <= n.pitch <= 70 for n in parts["melody"])
+    for bad in (["--full-song", "--melody"], ["--full-song", "--engine", "neural"], ["--accompaniment"],
+                ["--keep-stems", str(tmp_path / "k")]):
+        assert cli.main([str(song), "-o", str(tmp_path / "x.mid")] + bad) == 2
+    assert not (tmp_path / "x.mid").exists()
+    before = set(os.listdir(tempfile_dir()))
+    fullsong.convert_song(str(song), keep_stems="", tracker="yin")
+    assert set(os.listdir(tempfile_dir())) == before  # no stems folder left behind
+
+
+def tempfile_dir():
+    import tempfile
+    return tempfile.gettempdir()

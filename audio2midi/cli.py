@@ -40,12 +40,13 @@ def build_parser():
                     help="pitches to listen for (default 21-108, the piano)")
     ap.add_argument("--full-song", action="store_true",
                     help="a normal song (vocals, band): split out the vocals with an AI separator and write "
-                         "the sung melody (needs: pip install \"audio-separator[gpu]\")")
+                         "the sung melody (needs: pip install \"audio-separator[cpu]\", or [gpu])")
     ap.add_argument("--accompaniment", action="store_true",
                     help="with --full-song: add a rough second track from the instruments")
     ap.add_argument("--keep-stems", metavar="FOLDER", help="with --full-song: keep the separated WAVs here")
     ap.add_argument("--melody", action="store_true", help="keep only the top note of each chord")
-    ap.add_argument("--max-notes", type=int, default=0, metavar="N", help="at most N notes per chord")
+    ap.add_argument("--max-notes", type=int, metavar="N",
+                    help="at most N notes per chord (default: no limit; 3 for the --full-song accompaniment)")
     ap.add_argument("--fold", type=_range, metavar="LOW-HIGH",
                     help="move notes by octaves into this range (e.g. a small xylophone: 60-84)")
     ap.add_argument("--transpose", type=int, default=0, metavar="SEMITONES")
@@ -76,7 +77,17 @@ def _check(args):
     """Problems with the options, found before any (slow) transcription."""
     if not 0.0 <= args.sensitivity <= 1.0:
         return "--sensitivity must be between 0 and 1"
-    if args.max_notes < 0:
+    if args.full_song:
+        for flag, given in (("--melody", args.melody), ("--engine", args.engine != "builtin"),
+                            ("--instrument", args.instrument != "piano"),
+                            ("--sensitivity", args.sensitivity != 0.5)):
+            if given:
+                return f"{flag} is for one-instrument recordings and does nothing with --full-song"
+    else:
+        for flag, given in (("--accompaniment", args.accompaniment), ("--keep-stems", args.keep_stems)):
+            if given:
+                return f"{flag} only works with --full-song"
+    if args.max_notes is not None and args.max_notes < 0:
         return "--max-notes must be 0 (no limit) or more"
     if args.quantize < 0:
         return "--quantize must be 0 (off) or more steps per beat"
@@ -115,13 +126,15 @@ def main(argv=None) -> int:
                 from . import fullsong
 
                 parts = fullsong.convert_song(
-                    src, out, accompaniment=args.accompaniment, max_notes=args.max_notes or 3,
+                    src, out, accompaniment=args.accompaniment,
+                    max_notes=3 if args.max_notes is None else args.max_notes,
                     keep_stems=args.keep_stems, transpose=args.transpose, fold=args.fold, bpm=args.bpm,
+                    quantize=args.quantize, trim=args.trim, low=args.range[0], high=args.range[1],
                     progress=progress)
                 notes = parts["melody"] + parts["accompaniment"]
             else:
                 notes = convert(
-                    src, out, melody=args.melody, max_notes=args.max_notes, fold=args.fold,
+                    src, out, melody=args.melody, max_notes=args.max_notes or 0, fold=args.fold,
                     transpose=args.transpose, quantize=args.quantize, bpm=args.bpm, trim=args.trim,
                     engine=args.engine, instrument=args.instrument,
                     onset_threshold=1.0 - args.sensitivity, min_level=0.35 - 0.3 * args.sensitivity,
