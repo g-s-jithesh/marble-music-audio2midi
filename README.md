@@ -67,6 +67,8 @@ song. The easy way is the Colab notebook
 [`colab/full_song.ipynb`](colab/full_song.ipynb): pick a T4 GPU, upload a
 song, download the MIDI.
 
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/g-s-jithesh/marble-music-audio2midi/blob/main/colab/full_song.ipynb)
+
 Speed for a 2 min 13 s song on a Colab L4 GPU: 69 s (42 s with `--fast`), after a one-time
 model download. On real singing (the [vocadito](https://zenodo.org/records/5578807) dataset,
 `python tools/benchmark_vocal.py --tracker crepe`), the melody scores a note F1 of 0.54 with torchcrepe on a GPU
