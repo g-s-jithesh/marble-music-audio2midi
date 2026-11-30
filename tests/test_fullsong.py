@@ -139,3 +139,10 @@ def test_full_song_options_and_conflicts(tmp_path, monkeypatch, capsys):
 def tempfile_dir():
     import tempfile
     return tempfile.gettempdir()
+
+
+def test_broken_up_note_keeps_its_pitch():
+    # A crackly note (one voiced frame in three) must not be pulled to pitch 0 by the unvoiced frames.
+    f0 = np.zeros(300)
+    f0[100:140] = 440.0 * np.resize([1, 0, 0], 40)
+    assert [n.pitch for n in melody.notes_from_pitch(f0, np.full(300, -10.0))] == [69]

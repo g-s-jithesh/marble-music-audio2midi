@@ -44,6 +44,8 @@ def build_parser():
     ap.add_argument("--accompaniment", action="store_true",
                     help="with --full-song: add a rough second track from the instruments")
     ap.add_argument("--keep-stems", metavar="FOLDER", help="with --full-song: keep the separated WAVs here")
+    ap.add_argument("--fast", action="store_true",
+                    help="with --full-song: separate about twice as fast, very slightly less cleanly")
     ap.add_argument("--melody", action="store_true", help="keep only the top note of each chord")
     ap.add_argument("--max-notes", type=int, metavar="N",
                     help="at most N notes per chord (default: no limit; 3 for the --full-song accompaniment)")
@@ -84,7 +86,8 @@ def _check(args):
             if given:
                 return f"{flag} is for one-instrument recordings and does nothing with --full-song"
     else:
-        for flag, given in (("--accompaniment", args.accompaniment), ("--keep-stems", args.keep_stems)):
+        for flag, given in (("--accompaniment", args.accompaniment), ("--keep-stems", args.keep_stems),
+                            ("--fast", args.fast)):
             if given:
                 return f"{flag} only works with --full-song"
     if args.max_notes is not None and args.max_notes < 0:
@@ -130,7 +133,7 @@ def main(argv=None) -> int:
                     max_notes=3 if args.max_notes is None else args.max_notes,
                     keep_stems=args.keep_stems, transpose=args.transpose, fold=args.fold, bpm=args.bpm,
                     quantize=args.quantize, trim=args.trim, low=args.range[0], high=args.range[1],
-                    progress=progress)
+                    fast=args.fast, progress=progress)
                 notes = parts["melody"] + parts["accompaniment"]
             else:
                 notes = convert(

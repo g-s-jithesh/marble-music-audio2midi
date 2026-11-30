@@ -157,10 +157,12 @@ def notes_from_pitch(f0, db, frame_time=HOP / RATE, settings: MelodySettings = N
     midi = np.full(len(f0), np.nan)
     midi[voiced] = 69.0 + 12.0 * np.log2(f0[voiced] / 440.0)
     # Octave jumps lasting a few frames are tracker errors.
-    from scipy.ndimage import median_filter
-
+    # Median of the voiced neighbours only: unvoiced frames must not drag a note towards pitch 0.
+    padded = np.pad(midi, 2, constant_values=np.nan)
+    window = np.lib.stride_tricks.sliding_window_view(padded, 5)
     smooth = midi.copy()
-    smooth[voiced] = median_filter(np.nan_to_num(midi, nan=0.0), size=5)[voiced]
+    rows = window[voiced]
+    smooth[voiced] = np.sort(rows, axis=1)[np.arange(len(rows)), (np.sum(~np.isnan(rows), axis=1) - 1) // 2]
     jump = np.abs(midi - smooth) > 6
     midi[jump] = smooth[jump]
     # The singer's own tuning: the average offset from the equal-tempered grid.

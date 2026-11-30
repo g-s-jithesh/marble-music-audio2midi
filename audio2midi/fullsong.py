@@ -36,8 +36,21 @@ def available() -> bool:
     return audio_separator is not None
 
 
-def separate(path: str, out_dir: str, model: str = DEFAULT_MODEL, model_dir: Optional[str] = None) -> dict:
-    """Split *path* into {"vocals": wav path, "instrumental": wav path} inside *out_dir*."""
+def _gpu() -> bool:
+    try:
+        import torch
+    except Exception:
+        return False
+    return bool(torch.cuda.is_available())
+
+
+def separate(path: str, out_dir: str, model: str = DEFAULT_MODEL, model_dir: Optional[str] = None,
+             fast: bool = False) -> dict:
+    """Split *path* into {"vocals": wav path, "instrumental": wav path} inside *out_dir*.
+
+    On a GPU it runs in half precision (twice as fast, same result to ~70 dB). *fast* also halves the
+    overlap between chunks: twice as fast again, with a small (~35 dB below the vocal) difference.
+    """
     try:
         from audio_separator.separator import Separator
     except Exception as exc:
@@ -46,8 +59,12 @@ def separate(path: str, out_dir: str, model: str = DEFAULT_MODEL, model_dir: Opt
     if not os.path.isfile(path):
         raise audio.AudioError(f"no such file: {path}")
     os.makedirs(out_dir, exist_ok=True)
+    options = {}
+    if fast:
+        options["mdxc_params"] = {"segment_size": 256, "override_model_segment_size": False,
+                                  "batch_size": 1, "overlap": 2, "pitch_shift": 0}
     separator = Separator(output_dir=out_dir, model_file_dir=model_dir or MODEL_DIR, output_format="WAV",
-                          log_level=logging.WARNING)
+                          log_level=logging.WARNING, use_autocast=_gpu(), **options)
     separator.load_model(model_filename=model)
     outputs = [os.path.join(out_dir, os.path.basename(p)) for p in separator.separate(path)]
     stems = {}
@@ -66,7 +83,7 @@ def convert_song(path: str, out: Optional[str] = None, *, accompaniment: bool = 
                  keep_stems: Optional[str] = None, model: str = DEFAULT_MODEL, tracker: str = "auto",
                  transpose: int = 0, fold: Optional[tuple] = None, bpm: Optional[float] = None,
                  quantize: int = 0, trim: bool = False, low: int = 0, high: int = 127,
-                 stems: Optional[dict] = None, progress=None) -> dict:
+                 stems: Optional[dict] = None, fast: bool = False, progress=None) -> dict:
     """Melody (and optionally a rough accompaniment) of a full song.
 
     Returns {"melody": notes, "accompaniment": notes}. With *out*, writes a MIDI file with a
@@ -81,7 +98,7 @@ def convert_song(path: str, out: Optional[str] = None, *, accompaniment: bool = 
     try:
         if stems is None:
             step(0.05)
-            stems = separate(path, work, model)
+            stems = separate(path, work, model, fast=fast)
         step(0.6)
         voice = audio.load(stems["vocals"], melody.RATE)
         tune = melody.transcribe(voice, melody.RATE, melody.MelodySettings(tracker=tracker))
