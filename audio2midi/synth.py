@@ -75,6 +75,66 @@ def render(notes, rate: int = 22050, timbre: str = "piano", tail: float = 1.5, s
     return (0.8 * out / peak if peak > 0 else out).astype(np.float32)
 
 
+def render_voice(notes, rate: int = 22050, seed: int = 0, vibrato_cents: float = 35.0, glide: float = 0.06,
+                 detune_cents: float = -15.0, breath: float = 0.02, tail: float = 0.5) -> np.ndarray:
+    """A crude singing voice: a glottal-like source through vowel formants, with what makes sung
+    melodies hard to transcribe: vibrato, slides between notes, an out-of-tune singer, breath.
+    Notes are assumed to be one at a time (a melody)."""
+    rng = np.random.default_rng(seed)
+    notes = sorted(notes, key=lambda n: n.start)
+    length = int((max((n.end for n in notes), default=0.0) + tail) * rate) + 1
+    t = np.arange(length) / rate
+    pitch = np.full(length, np.nan)
+    amp = np.zeros(length)
+    for i, n in enumerate(notes):
+        a, b = int(n.start * rate), min(length, int(n.end * rate))
+        if b <= a:
+            continue
+        local = t[a:b] - n.start
+        target = n.pitch + detune_cents / 100.0
+        p = np.full(b - a, target, float)
+        prev = notes[i - 1] if i else None
+        if prev is not None and n.start - prev.end < 0.03 and glide > 0:  # legato: slide in
+            k = local < glide
+            p[k] = prev.pitch + detune_cents / 100.0 + (target - prev.pitch - detune_cents / 100.0) * (local[k] / glide)
+        depth = vibrato_cents / 100.0 * np.clip((local - 0.15) / 0.2, 0.0, 1.0)
+        p += depth * np.sin(2 * np.pi * rng.uniform(5.0, 6.5) * local + rng.uniform(0, 6.28))
+        p += 0.03 * np.cumsum(rng.standard_normal(b - a)) / np.sqrt(rate)  # slow drift
+        pitch[a:b] = p
+        env = np.minimum(1.0, local / 0.04) * np.minimum(1.0, (n.end - n.start - local) / 0.05 + 0.02)
+        amp[a:b] = np.maximum(amp[a:b], env * (n.velocity / 127.0))
+    voiced = ~np.isnan(pitch)
+    f0 = np.where(voiced, 440.0 * 2.0 ** ((np.nan_to_num(pitch, nan=69.0) - 69) / 12.0), 0.0)
+    phase = 2 * np.pi * np.cumsum(f0) / rate
+    formants = ((700, 110, 1.0), (1220, 120, 0.5), (2600, 160, 0.25))  # an "ah"
+    out = np.zeros(length)
+    for h in range(1, 40):
+        fh = h * f0
+        gain = np.zeros(length)
+        for fc, bw, g in formants:
+            gain += g / (1.0 + ((fh - fc) / bw) ** 2)
+        gain = (gain + 0.02) * (h ** -1.0)
+        gain[fh > rate * 0.45] = 0.0
+        out += gain * np.sin(h * phase)
+    out *= amp
+    out += breath * amp * rng.standard_normal(length)
+    peak = np.max(np.abs(out))
+    return (0.8 * out / peak if peak > 0 else out).astype(np.float32)
+
+
+def demo_melody() -> list:
+    """A sung-style test tune: steps, leaps, held notes, repeated notes, fast and slow."""
+    tune = [(60, .4), (62, .4), (64, .4), (65, .4), (67, .8), (67, .8), (69, .3), (69, .3), (67, .6),
+            (65, .4), (64, .4), (62, .4), (60, 1.0), (72, .5), (71, .25), (69, .25), (67, .5), (64, .5),
+            (65, .3), (67, .3), (69, .3), (71, .3), (72, 1.2)]
+    notes, t = [], 0.2
+    for i, (p, d) in enumerate(tune):
+        gap = 0.08 if i % 4 == 3 else 0.0
+        notes.append(Note(t, t + d - gap, p, 90))
+        t += d
+    return notes
+
+
 def demo_notes() -> list:
     """A short test piece: a melody over broken chords, then block chords and a fast run."""
     notes = []

@@ -43,18 +43,7 @@ def _text_event(kind: int, text: str) -> bytes:
     return b"\x00\xff" + bytes([kind]) + _vlq(len(raw)) + raw
 
 
-def midi_bytes(notes: Iterable[Note], *, bpm: float = 120.0, name: str = "Transcription",
-               program: int = 0) -> bytes:
-    """A type-1 MIDI file: a tempo track and one piano track holding *notes*."""
-    if not 4.0 <= bpm <= 1000.0:
-        raise ValueError("bpm must be between 4 and 1000")
-    tempo = int(round(60_000_000 / bpm))  # microseconds per beat, as stored in the file
-    ticks_per_second = TICKS_PER_BEAT * 1e6 / tempo  # from the stored tempo, so times read back exactly
-
-    meta = _text_event(0x03, "Tempo") + b"\x00\xff\x51\x03" + tempo.to_bytes(3, "big")
-    meta += b"\x00\xff\x58\x04\x04\x02\x18\x08"  # 4/4
-    meta += b"\x00\xff\x2f\x00"
-
+def _track_body(notes, ticks_per_second, name, program, channel):
     notes = sorted(notes, key=lambda n: (n.pitch, n.start))
     for note in notes:
         if not (isinstance(note.pitch, int) and 0 <= note.pitch <= 127):
@@ -78,24 +67,44 @@ def midi_bytes(notes: Iterable[Note], *, bpm: float = 120.0, name: str = "Transc
         on = max(0, int(round(note.start * ticks_per_second)))
         off = max(on + 1, int(round(note.end * ticks_per_second)))
         vel = max(1, min(127, int(note.velocity)))
-        events.append((on, 1, bytes([0x90, note.pitch, vel])))
-        events.append((off, 0, bytes([0x80, note.pitch, 0])))
+        events.append((on, 1, bytes([0x90 | channel, note.pitch, vel])))
+        events.append((off, 0, bytes([0x80 | channel, note.pitch, 0])))
     events.sort(key=lambda e: (e[0], e[1]))
-    body = _text_event(0x03, name) + b"\x00" + bytes([0xC0, program & 0x7F])
+    body = _text_event(0x03, name) + b"\x00" + bytes([0xC0 | channel, program & 0x7F])
     last = 0
     for tick, _, data in events:
         body += _vlq(tick - last) + data
         last = tick
-    body += b"\x00\xff\x2f\x00"
+    return body + b"\x00\xff\x2f\x00"
+
+
+def midi_bytes(notes: Iterable[Note] = (), *, bpm: float = 120.0, name: str = "Transcription",
+               program: int = 0, tracks=None) -> bytes:
+    """A type-1 MIDI file: a tempo track, then one track holding *notes*, or one per entry of
+    *tracks*, a list of (name, notes, program) (each on its own channel)."""
+    if not 4.0 <= bpm <= 1000.0:
+        raise ValueError("bpm must be between 4 and 1000")
+    tempo = int(round(60_000_000 / bpm))  # microseconds per beat, as stored in the file
+    ticks_per_second = TICKS_PER_BEAT * 1e6 / tempo  # from the stored tempo, so times read back exactly
+
+    meta = _text_event(0x03, "Tempo") + b"\x00\xff\x51\x03" + tempo.to_bytes(3, "big")
+    meta += b"\x00\xff\x58\x04\x04\x02\x18\x08"  # 4/4
+    meta += b"\x00\xff\x2f\x00"
+    if tracks is None:
+        tracks = [(name, notes, program)]
+    if not 1 <= len(tracks) <= 15:
+        raise ValueError("between 1 and 15 tracks")
+    bodies = [_track_body(list(t_notes), ticks_per_second, t_name, t_program, channel if channel < 9 else channel + 1)
+              for channel, (t_name, t_notes, t_program) in enumerate(tracks)]  # skip the drum channel
 
     def chunk(cid, payload):
         return cid + struct.pack(">I", len(payload)) + payload
 
-    header = struct.pack(">HHH", 1, 2, TICKS_PER_BEAT)
-    return chunk(b"MThd", header) + chunk(b"MTrk", meta) + chunk(b"MTrk", body)
+    header = struct.pack(">HHH", 1, 1 + len(bodies), TICKS_PER_BEAT)
+    return chunk(b"MThd", header) + chunk(b"MTrk", meta) + b"".join(chunk(b"MTrk", b) for b in bodies)
 
 
-def write_midi(path: str, notes: Iterable[Note], **kwargs) -> None:
+def write_midi(path: str, notes: Iterable[Note] = (), **kwargs) -> None:
     """Write *notes* to *path* atomically (a half-written file never replaces a good one)."""
     data = midi_bytes(notes, **kwargs)
     folder = os.path.dirname(os.path.abspath(path))

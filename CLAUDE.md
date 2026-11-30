@@ -10,6 +10,8 @@ Recordings of one instrument (solo piano first) -> MIDI, for the Marble Music Bl
   Tuning constants sit at the top of the module; `_TRACE = []` records why candidates were dropped.
 - `audio.py` (WAV reader, ffmpeg fallback, resample), `midi.py` (Note, SMF writer/reader, atomic write),
   `cleanup.py` (melody, max_polyphony, fold, quantize, estimate_bpm), `neural.py` (optional Basic Pitch),
+  `melody.py` (YIN / torchcrepe pitch -> sung notes), `fullsong.py` (audio-separator
+  BS-RoFormer vocals -> melody track + optional rough accompaniment track; `colab/full_song.ipynb`),
   `cli.py`, `__init__.py` (`convert`, `transcribe_file`), `synth.py` + `evaluate.py` (test audio, onset F1).
 
 ## Commands

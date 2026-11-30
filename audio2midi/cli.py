@@ -38,6 +38,12 @@ def build_parser():
                     help="0..1: higher finds more (and fainter) notes, lower only the sure ones (default 0.5)")
     ap.add_argument("--range", type=_range, metavar="LOW-HIGH", default=(21, 108),
                     help="pitches to listen for (default 21-108, the piano)")
+    ap.add_argument("--full-song", action="store_true",
+                    help="a normal song (vocals, band): split out the vocals with an AI separator and write "
+                         "the sung melody (needs: pip install \"audio-separator[gpu]\")")
+    ap.add_argument("--accompaniment", action="store_true",
+                    help="with --full-song: add a rough second track from the instruments")
+    ap.add_argument("--keep-stems", metavar="FOLDER", help="with --full-song: keep the separated WAVs here")
     ap.add_argument("--melody", action="store_true", help="keep only the top note of each chord")
     ap.add_argument("--max-notes", type=int, default=0, metavar="N", help="at most N notes per chord")
     ap.add_argument("--fold", type=_range, metavar="LOW-HIGH",
@@ -105,12 +111,21 @@ def main(argv=None) -> int:
 
         try:
             out = _out_path(src, args.output, many)
-            notes = convert(
-                src, out, melody=args.melody, max_notes=args.max_notes, fold=args.fold,
-                transpose=args.transpose, quantize=args.quantize, bpm=args.bpm, trim=args.trim,
-                engine=args.engine, instrument=args.instrument,
-                onset_threshold=1.0 - args.sensitivity, min_level=0.35 - 0.3 * args.sensitivity,
-                low=args.range[0], high=args.range[1], progress=progress)
+            if args.full_song:
+                from . import fullsong
+
+                parts = fullsong.convert_song(
+                    src, out, accompaniment=args.accompaniment, max_notes=args.max_notes or 3,
+                    keep_stems=args.keep_stems, transpose=args.transpose, fold=args.fold, bpm=args.bpm,
+                    progress=progress)
+                notes = parts["melody"] + parts["accompaniment"]
+            else:
+                notes = convert(
+                    src, out, melody=args.melody, max_notes=args.max_notes, fold=args.fold,
+                    transpose=args.transpose, quantize=args.quantize, bpm=args.bpm, trim=args.trim,
+                    engine=args.engine, instrument=args.instrument,
+                    onset_threshold=1.0 - args.sensitivity, min_level=0.35 - 0.3 * args.sensitivity,
+                    low=args.range[0], high=args.range[1], progress=progress)
         except (AudioError, RuntimeError, ValueError, OSError) as exc:
             print(f"{chr(10) if shown else ''}audio2midi: {src}: {exc}", file=sys.stderr)
             failed += 1

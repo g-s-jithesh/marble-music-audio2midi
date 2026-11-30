@@ -47,11 +47,34 @@ for n in notes[:5]:
     print(n.start, n.pitch, n.velocity)
 ```
 
+## Full songs (vocals and a band)
+
+For a normal song, `--full-song` first splits out the singer with an AI source
+separator (a Band-Split RoFormer model, among the best open ones), then writes
+the **sung melody**, one note at a time, which suits The Ladder perfectly.
+
+```bash
+pip install "audio-separator[gpu]" torchcrepe       # or "[cpu]"; or: pip install ".[full]"
+audio2midi song.mp3 --full-song                     # melody track
+audio2midi song.mp3 --full-song --accompaniment     # + a rough "Accompaniment" track from the band
+audio2midi song.mp3 --full-song --keep-stems stems/ # also keep the vocal / instrumental WAVs
+```
+
+The model (about 640 MB) downloads once to `~/.cache/audio2midi/models`.
+Separation needs a GPU to be quick: on a CPU it takes several minutes per
+song. The easy way is the Colab notebook
+[`colab/full_song.ipynb`](colab/full_song.ipynb): pick a T4 GPU, upload a
+song, download the MIDI.
+
+The melody is the reliable part. The accompaniment track is a sketch (drums,
+bass and chords all mixed together), so it is on its own track that you can
+switch off in the add-on.
+
 ## Tips for marble videos
 
-- **Solo piano recordings** give the cleanest notes. Songs with singing, drums
-  or a band come out messy with any converter: look for a piano cover of the
-  song instead (there are piano covers of almost everything).
+- **Solo piano recordings** give the cleanest notes. For songs with singing,
+  use `--full-song` (above), or look for a piano cover of the song (there are
+  piano covers of almost everything).
 - **`--melody`** is great for The Ladder (one marble), which looks best with one
   note at a time. `--max-notes 2` or `3` keeps some harmony without crowding the
   keys.
