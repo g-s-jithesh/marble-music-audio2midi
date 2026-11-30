@@ -35,7 +35,7 @@ audio2midi song.mp3 --quantize 4                    # snap to sixteenth notes (t
 audio2midi song.mp3 --sensitivity 0.7               # find more, fainter notes (0..1, default 0.5)
 audio2midi guitar.wav --instrument harmonic         # guitar, strings, voice, winds
 audio2midi marimba.wav --instrument mallet          # marimba, vibraphone
-audio2midi song.mp3 --range 36-96 --trim            # listen to these keys only; start at 0 s
+audio2midi song.mp3 --range 36-96 --trim            # keep only these keys; start at 0 s
 ```
 
 From Python:
@@ -67,12 +67,15 @@ Note-onset F1 (a note counts when its pitch is right and it starts within
 | Recording | Built-in engine | Spotify Basic Pitch |
 |---|---|---|
 | Bach, real piano (20 s) | **0.77** | 0.71 |
-| Liszt, fast virtuoso piano (40 s) | 0.45 | **0.50** |
+| Liszt, fast virtuoso piano (40 s) | 0.44 | **0.56** |
 | Synthetic piano arpeggios | 0.94 | |
 
-The built-in engine is quick (about 10 s for a 3-minute song) and catches
-nearly all the notes of steady piano music; very fast, dense playing loses
-notes. If you can install it, the neural engine is a good second opinion:
+The built-in engine is quick (about 10 s for a 3-minute song) and precise: what
+it writes is nearly always right. It misses more in very fast, dense playing,
+and a key struck again quickly while it still rings is often heard as one long
+note. Pure, flute-like tones need `--instrument harmonic` (the piano preset
+looks for several partials). If you can install it, the neural engine finds
+more notes (with more wrong ones too) and is a good second opinion:
 
 ```bash
 pip install basic-pitch        # needs Python 3.11 or older and numpy < 2 at the moment

@@ -9,6 +9,7 @@ Made to feed the Marble Music Blender add-on, but the MIDI works anywhere.
 
 from __future__ import annotations
 
+import os
 from typing import Optional
 
 from . import audio, cleanup, midi, transcribe
@@ -36,6 +37,8 @@ def transcribe_file(path: str, *, engine: str = "builtin", instrument: str = "pi
     from . import neural
 
     if engine == "neural" or (engine == "auto" and neural.available()):
+        if not os.path.isfile(path):
+            raise audio.AudioError(f"no such file: {path}")
         return neural.transcribe_file(path, onset_threshold=onset_threshold, low=low, high=high)
     samples = audio.load(path, transcribe.RATE)
     settings = transcribe.Settings(onset_threshold=onset_threshold, min_level=min_level, low=low, high=high,
@@ -53,6 +56,12 @@ def convert(path: str, out: Optional[str] = None, *, melody: bool = False, max_n
     (0 = off). bpm: tempo for quantising and the file (default: estimated). Other keyword
     arguments go to transcribe_file().
     """
+    if fold and fold[1] - fold[0] < 11:
+        raise ValueError("fold needs a range of at least an octave")
+    if max_notes < 0 or quantize < 0:
+        raise ValueError("max_notes and quantize must not be negative")
+    if bpm is not None and not 4.0 <= bpm <= 1000.0:
+        raise ValueError("bpm must be between 4 and 1000")
     notes = transcribe_file(path, **options)
     if melody:
         notes = cleanup.melody(notes)
@@ -68,7 +77,5 @@ def convert(path: str, out: Optional[str] = None, *, melody: bool = False, max_n
     if trim:
         notes = cleanup.trim(notes)
     if out:
-        import os
-
         write_midi(out, notes, bpm=tempo, name=os.path.splitext(os.path.basename(path))[0])
     return notes

@@ -52,25 +52,51 @@ def build_parser():
     return ap
 
 
+def _is_folder(output, many):
+    return many or os.path.isdir(output) or output.endswith(("/", os.sep))
+
+
 def _out_path(src, output, many):
     stem = os.path.splitext(os.path.basename(src))[0] + ".mid"
     if output is None:
         return os.path.join(os.path.dirname(os.path.abspath(src)), stem)
-    if many or os.path.isdir(output):
+    if _is_folder(output, many):
         os.makedirs(output, exist_ok=True)
         return os.path.join(output, stem)
     return output
 
 
+def _check(args):
+    """Problems with the options, found before any (slow) transcription."""
+    if not 0.0 <= args.sensitivity <= 1.0:
+        return "--sensitivity must be between 0 and 1"
+    if args.max_notes < 0:
+        return "--max-notes must be 0 (no limit) or more"
+    if args.quantize < 0:
+        return "--quantize must be 0 (off) or more steps per beat"
+    if args.bpm is not None and not 4.0 <= args.bpm <= 1000.0:
+        return "--bpm must be between 4 and 1000"
+    if args.fold and args.fold[1] - args.fold[0] < 11:
+        return "--fold needs a range of at least an octave (e.g. 60-84)"
+    if not -48 <= args.transpose <= 48:
+        return "--transpose must be between -48 and 48 semitones"
+    if args.range[1] < 21 or args.range[0] > 108:
+        return "--range must overlap the piano's 21-108"
+    if len(args.audio) > 1 and args.output and os.path.isfile(args.output):
+        return "with several inputs, -o must be a folder, not an existing file"
+    return None
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
-    if not 0.0 <= args.sensitivity <= 1.0:
-        print("audio2midi: --sensitivity must be between 0 and 1", file=sys.stderr)
+    problem = _check(args)
+    if problem:
+        print(f"audio2midi: {problem}", file=sys.stderr)
         return 2
     many = len(args.audio) > 1
     failed = 0
+    shown = sys.stderr.isatty() and not args.quiet  # a progress line is on screen
     for src in args.audio:
-        out = _out_path(src, args.output, many)
         began = time.time()
 
         def progress(f, _name=os.path.basename(src)):
@@ -78,6 +104,7 @@ def main(argv=None) -> int:
                 print(f"\r{_name}: {int(f * 100):3d}%", end="", file=sys.stderr, flush=True)
 
         try:
+            out = _out_path(src, args.output, many)
             notes = convert(
                 src, out, melody=args.melody, max_notes=args.max_notes, fold=args.fold,
                 transpose=args.transpose, quantize=args.quantize, bpm=args.bpm, trim=args.trim,
@@ -85,7 +112,7 @@ def main(argv=None) -> int:
                 onset_threshold=1.0 - args.sensitivity, min_level=0.35 - 0.3 * args.sensitivity,
                 low=args.range[0], high=args.range[1], progress=progress)
         except (AudioError, RuntimeError, ValueError, OSError) as exc:
-            print(f"\naudio2midi: {src}: {exc}", file=sys.stderr)
+            print(f"{chr(10) if shown else ''}audio2midi: {src}: {exc}", file=sys.stderr)
             failed += 1
             continue
         if not args.quiet:

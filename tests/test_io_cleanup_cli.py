@@ -200,3 +200,92 @@ def test_neural_engine_when_installed(tmp_path):
     audio.write_wav(str(wav), synth.render(ref), 22050)
     notes = audio2midi.transcribe_file(str(wav), engine="neural")
     assert evaluate.score(notes, ref, tolerance=0.06).recall == 1.0
+
+
+def test_streamed_and_truncated_wavs(tmp_path):
+    t = np.arange(22050 * 2) / 22050
+    path = tmp_path / "s.wav"
+    _wav(path, 0.5 * np.sin(2 * np.pi * 440 * t), 22050)
+    data = bytearray(path.read_bytes())
+    streamed = tmp_path / "streamed.wav"  # sizes as written by ffmpeg/sox to a pipe
+    data2 = bytearray(data)
+    data2[4:8] = b"\xff\xff\xff\xff"
+    data2[40:44] = b"\xff\xff\xff\xff"
+    streamed.write_bytes(bytes(data2))
+    assert abs(len(audio.load(str(streamed))) - 44100) <= 2
+    cut = tmp_path / "cut.wav"  # ends in the middle of a sample
+    cut.write_bytes(bytes(data[:-1]))
+    assert abs(len(audio.load(str(cut))) - 44100) <= 2
+
+
+def test_nan_and_inf_samples_are_ignored():
+    from audio2midi import transcribe
+
+    x = synth.render([Note(0.3, 0.9, 64, 90)])
+    x[1000] = np.nan
+    x[2000] = np.inf
+    assert [n.pitch for n in transcribe.transcribe(x)] == [64]
+    with pytest.raises(ValueError):
+        transcribe.transcribe(np.stack([x, x]))
+
+
+def test_writer_keeps_one_key_one_note_at_a_time(tmp_path):
+    path = tmp_path / "o.mid"
+    write_midi(str(path), [Note(3.0, 5.0, 60, 80), Note(3.5, 4.0, 60, 90), Note(3.5004, 4.0, 60, 70)])
+    back = read_midi(str(path))
+    assert [(round(n.start, 3), round(n.end, 3)) for n in back] == [(3.0, 3.5), (3.5, 4.0)]
+    marble = pytest.importorskip("marble_music.midi")
+    theirs = [(round(n.start, 3), round(n.end, 3)) for t in marble.read_midi(str(path)).tracks for n in t.notes]
+    assert theirs == [(3.0, 3.5), (3.5, 4.0)]
+    with pytest.raises(ValueError):
+        midi_bytes([Note(1.0, 0.5, 60)])
+    with pytest.raises(ValueError):
+        midi_bytes(NOTES, bpm=2)
+
+
+def test_long_files_keep_exact_times(tmp_path):
+    notes = [Note(600.0 + i * 0.37, 600.2 + i * 0.37, 60 + i % 12) for i in range(20)]
+    path = tmp_path / "long.mid"
+    write_midi(str(path), notes, bpm=97.3)
+    for a, b in zip(read_midi(str(path)), notes):
+        assert abs(a.start - b.start) < 60 / 97.3 / 480 / 2 + 1e-9
+
+
+def test_output_file_mode_follows_umask(tmp_path):
+    path = tmp_path / "m.mid"
+    old = os.umask(0o022)
+    try:
+        write_midi(str(path), NOTES)
+    finally:
+        os.umask(old)
+    assert path.stat().st_mode & 0o777 == 0o644
+
+
+def test_cli_rejects_bad_options_before_work(tmp_path, capsys):
+    wav = tmp_path / "w.wav"
+    audio.write_wav(str(wav), synth.render([Note(0.2, 0.7, 69, 90)]), 22050)
+    for bad in (["--bpm", "2"], ["--fold", "60-65"], ["--max-notes", "-2"], ["--quantize", "-1"],
+                ["--transpose", "200"], ["--range", "110-120"]):
+        assert cli.main([str(wav), *bad]) == 2, bad
+    existing = tmp_path / "x.mid"
+    existing.write_bytes(b"")
+    assert cli.main([str(wav), str(wav), "-o", str(existing)]) == 2
+    folder = str(tmp_path / "newdir") + os.sep  # a trailing slash means a folder
+    assert cli.main([str(wav), "-o", folder, "-q"]) == 0
+    assert os.listdir(folder) == ["w.mid"]
+
+
+def test_transpose_drops_notes_off_the_keyboard():
+    assert [n.pitch for n in cleanup.transpose([Note(0, 1, 120), Note(0, 1, 60)], 10)] == [70]
+
+
+def test_range_only_filters():
+    from audio2midi import transcribe
+
+    ref = synth.demo_notes()
+    x = synth.render(ref, seed=1)
+    full = transcribe.transcribe(x)
+    part = transcribe.transcribe(x, settings=transcribe.Settings(low=60, high=84))
+    assert part == [n for n in full if 60 <= n.pitch <= 84]
+    assert transcribe.transcribe(x, settings=transcribe.Settings(low=90, high=108)) == \
+        [n for n in full if n.pitch >= 90]

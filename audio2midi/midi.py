@@ -46,19 +46,35 @@ def _text_event(kind: int, text: str) -> bytes:
 def midi_bytes(notes: Iterable[Note], *, bpm: float = 120.0, name: str = "Transcription",
                program: int = 0) -> bytes:
     """A type-1 MIDI file: a tempo track and one piano track holding *notes*."""
-    if not 1.0 <= bpm <= 1000.0:
-        raise ValueError("bpm must be between 1 and 1000")
-    tempo = int(round(60_000_000 / bpm))
-    ticks_per_second = TICKS_PER_BEAT * bpm / 60.0
+    if not 4.0 <= bpm <= 1000.0:
+        raise ValueError("bpm must be between 4 and 1000")
+    tempo = int(round(60_000_000 / bpm))  # microseconds per beat, as stored in the file
+    ticks_per_second = TICKS_PER_BEAT * 1e6 / tempo  # from the stored tempo, so times read back exactly
 
     meta = _text_event(0x03, "Tempo") + b"\x00\xff\x51\x03" + tempo.to_bytes(3, "big")
     meta += b"\x00\xff\x58\x04\x04\x02\x18\x08"  # 4/4
     meta += b"\x00\xff\x2f\x00"
 
-    events = []  # (tick, order, bytes): note-offs before note-ons at the same tick
+    notes = sorted(notes, key=lambda n: (n.pitch, n.start))
     for note in notes:
-        if not 0 <= note.pitch <= 127:
-            raise ValueError(f"pitch {note.pitch} out of range")
+        if not (isinstance(note.pitch, int) and 0 <= note.pitch <= 127):
+            raise ValueError(f"pitch {note.pitch!r} is not a MIDI pitch (0-127)")
+        if not (note.start >= 0.0 and note.end >= note.start):
+            raise ValueError(f"note {note} has a negative or reversed time")
+    # One key cannot sound twice at once in MIDI (readers pair note-offs first in, first out):
+    # end a note where the next one on the same key begins.
+    tidy = []
+    for note in notes:
+        if tidy and tidy[-1].pitch == note.pitch and note.start - tidy[-1].start < 0.002:
+            last = tidy[-1]  # the same note twice: keep one, the louder and longer
+            tidy[-1] = Note(last.start, max(last.end, note.end), last.pitch, max(last.velocity, note.velocity))
+            continue
+        if tidy and tidy[-1].pitch == note.pitch and tidy[-1].end > note.start:
+            last = tidy[-1]
+            tidy[-1] = Note(last.start, note.start, last.pitch, last.velocity)
+        tidy.append(note)
+    events = []  # (tick, order, bytes): note-offs before note-ons at the same tick
+    for note in tidy:
         on = max(0, int(round(note.start * ticks_per_second)))
         off = max(on + 1, int(round(note.end * ticks_per_second)))
         vel = max(1, min(127, int(note.velocity)))
@@ -87,6 +103,13 @@ def write_midi(path: str, notes: Iterable[Note], **kwargs) -> None:
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
+        try:  # mkstemp makes the file private; give it the mode a normal new file would get
+            mode = os.stat(path).st_mode & 0o777
+        except OSError:
+            umask = os.umask(0)
+            os.umask(umask)
+            mode = 0o666 & ~umask
+        os.chmod(tmp, mode)
         os.replace(tmp, path)
     except BaseException:
         try:

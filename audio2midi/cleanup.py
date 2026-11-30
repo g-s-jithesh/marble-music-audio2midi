@@ -56,17 +56,19 @@ def fold_into_range(notes, low: int, high: int) -> List[Note]:
         while p > high:
             p -= 12
         out.append(Note(n.start, n.end, p, n.velocity))
-    seen, unique = set(), []
+    unique, last = [], {}
     for n in sorted(out, key=lambda n: (n.start, n.pitch)):  # folding can stack two notes on one key
-        key = (round(n.start, 3), n.pitch)
-        if key not in seen:
-            seen.add(key)
-            unique.append(n)
+        prev = last.get(n.pitch)
+        if prev is not None and n.start - prev.start < 0.03:
+            continue
+        last[n.pitch] = n
+        unique.append(n)
     return unique
 
 
 def transpose(notes, semitones: int) -> List[Note]:
-    return [Note(n.start, n.end, min(127, max(0, n.pitch + semitones)), n.velocity) for n in notes]
+    """Shift by *semitones*; notes pushed off the MIDI range (0-127) are dropped."""
+    return [Note(n.start, n.end, n.pitch + semitones, n.velocity) for n in notes if 0 <= n.pitch + semitones <= 127]
 
 
 def trim(notes) -> List[Note]:

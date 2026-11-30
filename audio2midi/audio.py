@@ -24,10 +24,15 @@ class AudioError(RuntimeError):
 
 def _read_wav(path: str):
     with wave.open(path, "rb") as wf:
-        channels, width, rate, frames = wf.getnchannels(), wf.getsampwidth(), wf.getframerate(), wf.getnframes()
+        channels, width, rate = wf.getnchannels(), wf.getsampwidth(), wf.getframerate()
+        # Trust the file size, not the header: WAVs streamed through a pipe say 0xFFFFFFFF frames.
+        frames = min(wf.getnframes(), os.path.getsize(path) // max(1, channels * width))
         if frames > MAX_SECONDS * rate:
             raise AudioError(f"{os.path.basename(path)} is longer than {MAX_SECONDS // 60} minutes")
         raw = wf.readframes(frames)
+    raw = raw[:len(raw) - len(raw) % (channels * width)]  # a truncated file may end mid-frame
+    if not raw:
+        raise AudioError(f"{os.path.basename(path)} contains no audio")
     if width == 1:
         data = (np.frombuffer(raw, np.uint8).astype(np.float32) - 128.0) / 128.0
     elif width == 2:
@@ -48,13 +53,16 @@ def _read_ffmpeg(path: str, rate: int):
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg is None:
         raise AudioError("reading this kind of file needs ffmpeg on PATH (or convert it to WAV first)")
-    cmd = [ffmpeg, "-nostdin", "-v", "error", "-i", path, "-t", str(MAX_SECONDS), "-vn", "-ac", "1",
+    cmd = [ffmpeg, "-nostdin", "-v", "error", "-i", path, "-t", str(MAX_SECONDS + 1), "-vn", "-ac", "1",
            "-ar", str(rate), "-f", "f32le", "pipe:1"]
     proc = subprocess.run(cmd, capture_output=True)
     if proc.returncode != 0:
         message = proc.stderr.decode("utf-8", "replace").strip().splitlines()
         raise AudioError(f"ffmpeg could not read {os.path.basename(path)}: {message[-1] if message else 'error'}")
-    return np.frombuffer(proc.stdout, "<f4").astype(np.float32), rate
+    samples = np.frombuffer(proc.stdout, "<f4").astype(np.float32)
+    if samples.size > MAX_SECONDS * rate:
+        raise AudioError(f"{os.path.basename(path)} is longer than {MAX_SECONDS // 60} minutes")
+    return samples, rate
 
 
 def resample(samples: np.ndarray, rate: int, target: int) -> np.ndarray:
@@ -79,6 +87,7 @@ def load(path: str, rate: int = 22050) -> np.ndarray:
         samples, file_rate = _read_ffmpeg(path, rate)
     if samples.size == 0:
         raise AudioError(f"{os.path.basename(path)} contains no audio")
+    samples = np.nan_to_num(samples, nan=0.0, posinf=0.0, neginf=0.0)  # float files can hold NaN/inf
     return resample(samples, file_rate, rate)
 
 

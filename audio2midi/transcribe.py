@@ -18,7 +18,7 @@
 
 Measured on real piano recordings (tools/benchmark.py): note-onset F1 0.77 on a
 Bach clip and 0.45 on a fast Liszt one; Spotify's Basic Pitch scores 0.71 and
-0.50 on the same clips.
+0.56 on the same clips.
 """
 
 from __future__ import annotations
@@ -198,11 +198,20 @@ def _peaks(x, distance, height):
 def transcribe(samples: np.ndarray, rate: int = RATE, settings: Settings = None) -> list:
     """Notes in mono *samples* (float, any rate: resampled to 22.05 kHz)."""
     s = settings or Settings()
+    if s.low > s.high or s.high < LOW or s.low > HIGH:
+        raise ValueError(f"the pitch range must overlap {LOW}-{HIGH} (the piano) with low <= high")
+    if s.instrument not in INSTRUMENTS:
+        raise ValueError(f"instrument must be one of {INSTRUMENTS}")
+    if not (0.0 <= s.onset_threshold <= 1.0 and 0.0 <= s.min_level < 1.0):
+        raise ValueError("onset_threshold must be in 0..1 and min_level in 0..1 (exclusive)")
     if rate != RATE:
         from .audio import resample
 
         samples = resample(samples, rate, RATE)
     x = np.asarray(samples, np.float32)
+    if x.ndim != 1:
+        raise ValueError("samples must be mono (one dimension)")
+    x = np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
     if x.size < RATE // 10 or not np.any(x):
         return []
     x = x / (np.max(np.abs(x)) + 1e-12)
@@ -213,12 +222,14 @@ def transcribe(samples: np.ndarray, rate: int = RATE, settings: Settings = None)
     # Pitch: long window. Onsets: short window.
     n_fft, hop = 4096, 256
     frame_time = hop / RATE
-    lo_bin_pitch = max(15, s.low - 6)
-    fb, centres = _log_filterbank(n_fft, RATE, lo_bin_pitch, min(127, s.high + 36))
+    # Every key is always modelled (a smaller dictionary would pin out-of-range notes on in-range
+    # keys); the range only filters the result.
+    lo_bin_pitch = LOW - 6
+    fb, centres = _log_filterbank(n_fft, RATE, lo_bin_pitch, min(127, HIGH + 36))
     V = _stft_mag(x, n_fft, hop, project=fb)
     progress(0.1)
 
-    pitches = list(range(s.low, s.high + 1))
+    pitches = list(range(LOW, HIGH + 1))
     lobes, mask, amps = _templates(centres, pitches, s.instrument)
     groups = (np.asarray(pitches) - pitches[0]) // GROUP_KEYS
     # A key may sound only where the spectrum has energy at one of its first partials: otherwise the
@@ -247,8 +258,6 @@ def transcribe(samples: np.ndarray, rate: int = RATE, settings: Settings = None)
         a = max(0, start - 2)
         logs = np.log1p(100.0 * np.maximum(short[:, a:start + 4096] - quiet, 0.0))
         flux[a + 2:a + 2 + logs.shape[1] - 2] = np.maximum(0.0, logs[:, 2:] - logs[:, :-2]).sum(axis=0)
-    short_log = np.log1p(100.0 * short, out=short)  # raw (no floor), for checking each key's own attack
-    del short
     from scipy.ndimage import median_filter
 
     flux = flux - median_filter(flux, size=int(0.5 / flux_time) | 1)  # adaptive: above the local level
@@ -283,7 +292,9 @@ def transcribe(samples: np.ndarray, rate: int = RATE, settings: Settings = None)
             centre = col[max(0, b - 1):b + 2].max()
             sides = min(col[b - away], col[b + away])
             hits += centre > PEAK_RATIO * sides and centre > 0.003 * top
-        return hits >= min(PEAK_PARTIALS, possible)
+        # A pure-toned instrument (flute, whistle, mallets) may have only one strong partial.
+        need = PEAK_PARTIALS if s.instrument == "piano" else 1
+        return hits >= min(need, possible)
 
     def attack(o, pitch):
         """How sharply the key's own partials get louder at *o* (short window): a struck note jumps,
@@ -295,9 +306,9 @@ def transcribe(samples: np.ndarray, rate: int = RATE, settings: Settings = None)
         if not bins:
             return np.inf
         c = int(round(o / flux_time))
-        pre = short_log[bins, max(0, c - 6):max(1, c - 1)].mean()
-        post = short_log[bins, c + 1:c + 6].mean() if c + 1 < short_log.shape[1] else pre
-        return float(post - pre)
+        before = short[bins, max(0, c - 6):max(1, c - 1)]
+        after = short[bins, c + 1:c + 6] if c + 1 < short.shape[1] else before
+        return float(np.log1p(100.0 * after).mean() - np.log1p(100.0 * before).mean())
 
     events = []  # (onset index, pitch index, increase, level after)
     for i, o in enumerate(onsets):
@@ -325,7 +336,12 @@ def transcribe(samples: np.ndarray, rate: int = RATE, settings: Settings = None)
         for j, dominance in zip(np.nonzero(new)[0], share):
             if _TRACE is not None:
                 _TRACE.append(("dominance", o - lead, pitches[j], float(dominance)))
-            if dominance >= DOMINANCE and attack(o, pitches[j]) >= ATTACK and partial_peaks(pitches[j], k):
+            if dominance < DOMINANCE or not partial_peaks(pitches[j], k):
+                continue
+            rise = attack(o, pitches[j])
+            if _TRACE is not None:
+                _TRACE.append(("attack", o - lead, pitches[j], rise))
+            if rise >= ATTACK:
                 events.append([i, int(j), float(gain[j]), float(after[j])])
 
     # One onset per key per stroke: a key rising across two close onsets belongs to the larger rise.
@@ -333,7 +349,7 @@ def transcribe(samples: np.ndarray, rate: int = RATE, settings: Settings = None)
     strokes = []
     for e in events:
         prev = strokes[-1] if strokes else None
-        if prev and prev[1] == e[1] and onsets[e[0]] - onsets[prev[0]] < 0.15:
+        if prev and prev[1] == e[1] and onsets[e[0]] - onsets[prev[0]] < max(s.min_repeat, 0.1):
             if e[2] > prev[2]:
                 strokes[-1] = e
             continue
@@ -390,4 +406,4 @@ def transcribe(samples: np.ndarray, rate: int = RATE, settings: Settings = None)
             tidy[-1] = Note(last.start, max(last.start + 0.02, n.start), last.pitch, last.velocity)
         tidy.append(n)
     progress(1.0)
-    return sorted(tidy, key=lambda n: (n.start, n.pitch))
+    return sorted((n for n in tidy if s.low <= n.pitch <= s.high), key=lambda n: (n.start, n.pitch))

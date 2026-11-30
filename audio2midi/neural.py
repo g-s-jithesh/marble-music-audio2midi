@@ -12,7 +12,9 @@ from .midi import Note
 
 def available() -> bool:
     try:
-        import basic_pitch  # noqa: F401
+        import basic_pitch
+
+        del basic_pitch
     except Exception:  # not installed, or installed but broken (e.g. numpy 2 with old TensorFlow)
         return False
     return True
@@ -27,14 +29,21 @@ def transcribe_file(path: str, onset_threshold: float = 0.5, min_note: float = 0
         raise RuntimeError(
             "the neural engine needs Basic Pitch: pip install basic-pitch "
             f"(Python 3.11 or older, numpy < 2). Import failed with: {exc}") from exc
-    hz = lambda pitch: 440.0 * 2.0 ** ((pitch - 69) / 12.0)  # noqa: E731
-    _, pm, _ = predict(
-        path,
-        onset_threshold=max(0.05, min(0.95, onset_threshold)),
-        minimum_note_length=max(10.0, min_note * 1000.0),
-        minimum_frequency=hz(low) * 0.97,
-        maximum_frequency=hz(high) * 1.03,
-    )
+    def hz(pitch):
+        return 440.0 * 2.0 ** ((pitch - 69) / 12.0)
+
+    # Basic Pitch turns these into key indices; anything below A0 becomes -1 and silences
+    # every key, so only pass limits inside the piano range (and filter by pitch below anyway).
+    try:
+        _, pm, _ = predict(
+            path,
+            onset_threshold=max(0.05, min(0.95, onset_threshold)),
+            minimum_note_length=max(10.0, min_note * 1000.0),
+            minimum_frequency=hz(low) if low > 21 else None,
+            maximum_frequency=hz(high) if high < 108 else None,
+        )
+    except Exception as exc:  # e.g. audioread cannot decode the file
+        raise RuntimeError(f"Basic Pitch could not transcribe {path}: {exc}") from exc
     notes = [Note(float(n.start), float(n.end), int(n.pitch), int(n.velocity))
              for inst in pm.instruments for n in inst.notes if low <= n.pitch <= high]
     return sorted(notes, key=lambda n: (n.start, n.pitch))
