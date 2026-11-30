@@ -45,7 +45,7 @@ def build_parser():
                     help="with --full-song: add a rough second track from the instruments")
     ap.add_argument("--keep-stems", metavar="FOLDER", help="with --full-song: keep the separated WAVs here")
     ap.add_argument("--fast", action="store_true",
-                    help="with --full-song: separate about twice as fast, very slightly less cleanly")
+                    help="with --full-song: separate faster (about 1.6x overall), very slightly less cleanly")
     ap.add_argument("--melody", action="store_true", help="keep only the top note of each chord")
     ap.add_argument("--max-notes", type=int, metavar="N",
                     help="at most N notes per chord (default: no limit; 3 for the --full-song accompaniment)")

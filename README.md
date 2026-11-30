@@ -58,7 +58,7 @@ pip install ".[full]"                               # CPU; on an NVIDIA GPU: ".[
 audio2midi song.mp3 --full-song                     # melody track
 audio2midi song.mp3 --full-song --accompaniment     # + a rough "Accompaniment" track from the band
 audio2midi song.mp3 --full-song --keep-stems stems/ # also keep the vocal / instrumental WAVs
-audio2midi song.mp3 --full-song --fast              # separate about twice as fast, very slightly less cleanly
+audio2midi song.mp3 --full-song --fast              # faster (about 1.6x), very slightly less clean
 ```
 
 The model (about 640 MB) downloads once to `~/.cache/audio2midi/models`.
@@ -69,7 +69,7 @@ song, download the MIDI.
 
 Speed for a 2 min 13 s song on a Colab L4 GPU: 69 s (42 s with `--fast`), after a one-time
 model download. On real singing (the [vocadito](https://zenodo.org/records/5578807) dataset,
-`python tools/benchmark_vocal.py`), the melody scores a note F1 of 0.54 with torchcrepe on a GPU
+`python tools/benchmark_vocal.py --tracker crepe`), the melody scores a note F1 of 0.54 with torchcrepe on a GPU
 (0.48 with the built-in YIN tracker); two human musicians annotating the same clips agree on 0.72.
 So expect most notes right and some a semitone off or split differently: worth a quick check in
 the add-on.

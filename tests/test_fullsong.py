@@ -38,8 +38,11 @@ def test_multi_track_midi_round_trip(tmp_path):
 def _fake_separator(monkeypatch, voice, band):
     """Install a stand-in audio_separator that 'splits' by writing two prepared stems."""
     class Separator:
+        calls = []
+
         def __init__(self, output_dir, **kw):
             self.out = output_dir
+            Separator.calls.append(kw)
 
         def load_model(self, model_filename):
             self.model = model_filename
@@ -57,6 +60,7 @@ def _fake_separator(monkeypatch, voice, band):
     pkg.separator = mod
     monkeypatch.setitem(sys.modules, "audio_separator", pkg)
     monkeypatch.setitem(sys.modules, "audio_separator.separator", mod)
+    return Separator
 
 
 def test_full_song_writes_melody_and_accompaniment(tmp_path, monkeypatch):
@@ -122,12 +126,16 @@ def test_crepe_frames_are_put_on_our_time_grid(monkeypatch):
 def test_full_song_options_and_conflicts(tmp_path, monkeypatch, capsys):
     tune = synth.demo_melody()
     voice = np.concatenate([np.zeros(melody.RATE), synth.render_voice(tune, melody.RATE, seed=4)])
-    _fake_separator(monkeypatch, voice, np.zeros_like(voice))
+    fake = _fake_separator(monkeypatch, voice, np.zeros_like(voice))
     song = tmp_path / "song.wav"
     write_wav(str(song), voice, melody.RATE)
     parts = fullsong.convert_song(str(song), tracker="yin", trim=True, low=60, high=70)
     assert parts["melody"][0].start == 0.0 and all(60 <= n.pitch <= 70 for n in parts["melody"])
-    for bad in (["--full-song", "--melody"], ["--full-song", "--engine", "neural"], ["--accompaniment"],
+    fullsong.convert_song(str(song), tracker="yin", fast=True)
+    assert fake.calls[-1]["mdxc_params"]["overlap"] == 2 and fake.calls[-1]["use_autocast"] in (True, False)
+    fullsong.convert_song(str(song), tracker="yin")
+    assert "mdxc_params" not in fake.calls[-1]
+    for bad in (["--full-song", "--melody"], ["--full-song", "--engine", "neural"], ["--accompaniment"], ["--fast"],
                 ["--keep-stems", str(tmp_path / "k")]):
         assert cli.main([str(song), "-o", str(tmp_path / "x.mid")] + bad) == 2
     assert not (tmp_path / "x.mid").exists()

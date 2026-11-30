@@ -162,7 +162,7 @@ def notes_from_pitch(f0, db, frame_time=HOP / RATE, settings: MelodySettings = N
     window = np.lib.stride_tricks.sliding_window_view(padded, 5)
     smooth = midi.copy()
     rows = window[voiced]
-    smooth[voiced] = np.sort(rows, axis=1)[np.arange(len(rows)), (np.sum(~np.isnan(rows), axis=1) - 1) // 2]
+    smooth[voiced] = np.nanmedian(rows, axis=1)
     jump = np.abs(midi - smooth) > 6
     midi[jump] = smooth[jump]
     # The singer's own tuning: the average offset from the equal-tempered grid.

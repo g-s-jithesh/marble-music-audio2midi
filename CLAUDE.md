@@ -17,8 +17,8 @@ Recordings of one instrument (solo piano first) -> MIDI, for the Marble Music Bl
 ## Commands
 - `python -m pytest tests -q`
 - `python tools/benchmark.py` (real piano clips; reference F1: Bach 0.77, Liszt 0.44)
-- `python tools/benchmark_vocal.py --tracker crepe|yin` (vocadito singing; reference F1: crepe 0.535,
-  yin 0.477, annotators agree 0.723; downloads from Zenodo)
+- `python tools/benchmark_vocal.py --tracker crepe|yin` (vocadito singing; reference F1: crepe 0.538,
+  yin 0.476, annotators agree 0.723; downloads from Zenodo)
 - `python -m audio2midi song.mp3 -o song.mid`
 
 ## Rules
