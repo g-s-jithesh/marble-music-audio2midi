@@ -17,7 +17,7 @@
    in the bass.
 
 Measured on real piano recordings (tools/benchmark.py): note-onset F1 0.77 on a
-Bach clip and 0.45 on a fast Liszt one; Spotify's Basic Pitch scores 0.71 and
+Bach clip and 0.44 on a fast Liszt one; Spotify's Basic Pitch scores 0.71 and
 0.56 on the same clips.
 """
 
